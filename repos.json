@@ -12,5 +12,15 @@
       "fallback_to_default_branch": true,
       "experimental": false
     }
+    {
+      "enabled": true,
+      "repo": "baswein/Variable-Editor",
+      "package_name": "variable_editor",
+      "plugin_dir": "variable_editor",
+      "prefer_release": true,
+      "include_prereleases": true,
+      "fallback_to_default_branch": true,
+      "experimental": false
+    }
   ]
 }

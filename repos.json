@@ -1,0 +1,15 @@
+{
+  "title": "Advanced Vertex Editor",
+  "description": "A QGIS plugin that adds a companion dock panel to bulk edit vertex coordinates (X, Y, Z, M), edit Civil 3D–style segment slopes, and run QGIS expressions across multiple vertices at once.",
+  "qgis": [
+    {
+      "enabled": true,
+      "repo": "https://github.com/baswein/Advanced_Vertex_Editor",
+      "package_name": "Advanced_Vertex_Editor",
+      "plugin_dir": "",
+      "prefer_release": true,
+      "fallback_to_default_branch": true,
+      "experimental": false
+    }
+  ]
+}

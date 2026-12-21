@@ -21,6 +21,16 @@
       "include_prereleases": true,
       "fallback_to_default_branch": true,
       "experimental": false
+    },
+    {
+      "enabled": true,
+      "repo": "baswein/Rule-Based-Style-Editor",
+      "package_name": "rule_based_style_editor",
+      "plugin_dir": "rule_based_style_editor",
+      "prefer_release": true,
+      "include_prereleases": true,
+      "fallback_to_default_branch": true,
+      "experimental": false
     }
   ]
 }

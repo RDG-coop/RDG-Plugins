@@ -34,7 +34,7 @@
       "experimental": false
     },
     {
-      "enabled": true,
+      "enabled": false,
       "repo": "fenjoh/ridge",
       "package_name": "ridge_qgis",
       "plugin_dir": "qgis/ridge_qgis",

@@ -11,7 +11,7 @@
       "include_prereleases": true,
       "fallback_to_default_branch": true,
       "experimental": false
-    }
+    },
     {
       "enabled": true,
       "repo": "baswein/Variable-Editor",

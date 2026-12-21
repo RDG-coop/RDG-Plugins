@@ -5,8 +5,8 @@
     {
       "enabled": true,
       "repo": "baswein/Advanced_Vertex_Editor",
-      "package_name": "Advanced_Vertex_Editor",
-      "plugin_dir": "",
+      "package_name": "advanced_vertex_editor",
+      "plugin_dir": "advanced_vertex_editor",
       "prefer_release": true,
       "include_prereleases": true,
       "fallback_to_default_branch": true,

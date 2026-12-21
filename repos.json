@@ -31,6 +31,17 @@
       "include_prereleases": true,
       "fallback_to_default_branch": true,
       "experimental": false
+    },
+    {
+      "enabled": true,
+      "repo": "fenjoh/ridge",
+      "package_name": "ridge_qgis",
+      "plugin_dir": "qgis/ridge_qgis",
+      "prefer_release": true,
+      "prefer_release_asset": false,
+      "include_prereleases": true,
+      "fallback_to_default_branch": true,
+      "experimental": false
     }
   ]
 }

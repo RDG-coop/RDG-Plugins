@@ -1,10 +1,12 @@
 # Plugins Sync
 
-Central GitHub Pages repository that packages your QGIS plugins from GitHub and publishes:
+Central GitHub Pages repository that packages your QGIS and Blender plugins from GitHub and publishes:
 
 - `https://<user-or-org>.github.io/<repo>/qgis/plugins.xml` — Main QGIS custom plugin repository URL
 - `https://<user-or-org>.github.io/<repo>/qgis/plugins-experimental.xml` — Optional separate experimental QGIS repository URL (generated whenever experimental entries are configured)
 - `https://<user-or-org>.github.io/<repo>/qgis/zips/...` — Clean QGIS-compatible `.zip` packages
+- `https://<user-or-org>.github.io/<repo>/blender/index.json` — Blender 4.2+ remote extension repository URL
+- `https://<user-or-org>.github.io/<repo>/blender/zips/...` — Blender extension `.zip` packages
 - `https://<user-or-org>.github.io/<repo>/` — Landing page with copy-paste setup instructions for colleagues and students
 
 ## 1. Add your QGIS plugin repositories
@@ -72,6 +74,9 @@ python3 scripts/build_repo.py --base-url http://localhost:8000
 
 This generates `site/qgis/plugins.xml`, `site/index.html`, and any `.zip` packages under `site/qgis/zips/`.
 
-## 4. Adding Blender (or other software) plugins later
+## 4. Blender 4.2+ extensions
 
-The workflow publishes everything inside `site/` to GitHub Pages, with QGIS under `site/qgis/`. Later you can add a `site/blender/` build step (generating `index.json` via `blender --command extension server-generate`) alongside `qgis/` without changing any existing QGIS URLs.
+Add Blender extension repositories under `"blender"` in `repos.json` (each extension repo should include a `blender_manifest.toml` file). The build script packages the extension with `blender_manifest.toml` at the `.zip` root, computes SHA-256 checksums and file sizes, and publishes `site/blender/index.json`.
+
+In Blender 4.2+, users add it under **Edit → Preferences → Get Extensions → Repositories → + → Add Remote Repository** using:
+`https://<your-github-username>.github.io/<repo-name>/blender/index.json`

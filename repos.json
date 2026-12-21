@@ -44,5 +44,15 @@
       "fallback_to_default_branch": true,
       "experimental": false
     }
+  ],
+  "blender": [
+    {
+      "enabled": true,
+      "repo": "baswein/Blender_Test_Frisbee",
+      "plugin_dir": "",
+      "prefer_release": true,
+      "include_prereleases": true,
+      "fallback_to_default_branch": true
+    }
   ]
 }

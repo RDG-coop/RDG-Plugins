@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import configparser
 import fnmatch
+import hashlib
 import html
 import io
 import json
@@ -129,21 +130,145 @@ def sanitize_package_name(raw_name: str) -> str:
     return cleaned
 
 
-def find_metadata_dir(root: Path, configured_dir: str) -> Path:
+def parse_toml(toml_path: Path) -> dict[str, Any]:
+    """Parse a TOML file using stdlib tomllib (3.11+) with a lightweight fallback for Python 3.9/3.10."""
+    raw_bytes = toml_path.read_bytes()
+    try:
+        import tomllib  # type: ignore[import-not-found]
+        return tomllib.loads(raw_bytes.decode("utf-8"))
+    except ModuleNotFoundError:
+        pass
+    try:
+        import tomli  # type: ignore[import-not-found]
+        return tomli.loads(raw_bytes.decode("utf-8"))
+    except ModuleNotFoundError:
+        pass
+    return _parse_toml_fallback(raw_bytes.decode("utf-8"))
+
+
+def _strip_toml_comment(line: str) -> str:
+    in_quote: str | None = None
+    escaped = False
+    for idx, ch in enumerate(line):
+        if escaped:
+            escaped = False
+            continue
+        if ch == "\\" and in_quote == '"':
+            escaped = True
+            continue
+        if ch in ('"', "'"):
+            if in_quote == ch:
+                in_quote = None
+            elif in_quote is None:
+                in_quote = ch
+        elif ch == "#" and in_quote is None:
+            return line[:idx]
+    return line
+
+
+def _parse_toml_value(raw: str) -> Any:
+    val = raw.strip()
+    if val.startswith('"') and val.endswith('"') and len(val) >= 2:
+        return bytes(val[1:-1], "utf-8").decode("unicode_escape")
+    if val.startswith("'") and val.endswith("'") and len(val) >= 2:
+        return val[1:-1]
+    if val == "true":
+        return True
+    if val == "false":
+        return False
+    if val.startswith("[") and val.endswith("]"):
+        inner = val[1:-1].strip()
+        if not inner:
+            return []
+        items: list[Any] = []
+        buf: list[str] = []
+        in_quote: str | None = None
+        escaped = False
+        for ch in inner:
+            if escaped:
+                buf.append(ch)
+                escaped = False
+                continue
+            if ch == "\\" and in_quote == '"':
+                buf.append(ch)
+                escaped = True
+                continue
+            if ch in ('"', "'"):
+                if in_quote == ch:
+                    in_quote = None
+                elif in_quote is None:
+                    in_quote = ch
+                buf.append(ch)
+            elif ch == "," and in_quote is None:
+                token = "".join(buf).strip()
+                if token:
+                    items.append(_parse_toml_value(token))
+                buf = []
+            else:
+                buf.append(ch)
+        tail = "".join(buf).strip()
+        if tail:
+            items.append(_parse_toml_value(tail))
+        return items
+    if re.fullmatch(r"-?\d+", val):
+        return int(val)
+    return val
+
+
+def _parse_toml_fallback(text: str) -> dict[str, Any]:
+    root: dict[str, Any] = {}
+    current: dict[str, Any] = root
+    lines = text.splitlines()
+    i = 0
+    while i < len(lines):
+        cleaned = _strip_toml_comment(lines[i]).strip()
+        i += 1
+        if not cleaned:
+            continue
+        if cleaned.startswith("[") and cleaned.endswith("]"):
+            section = cleaned[1:-1].strip()
+            target = root
+            for part in section.split("."):
+                key = part.strip()
+                target = target.setdefault(key, {})
+            current = target
+            continue
+        if "=" not in cleaned:
+            continue
+        key, rhs = cleaned.split("=", 1)
+        key = key.strip().strip('"').strip("'")
+        rhs = rhs.strip()
+        if rhs.startswith("[") and not rhs.endswith("]"):
+            chunks = [rhs]
+            while i < len(lines):
+                nxt = _strip_toml_comment(lines[i]).strip()
+                i += 1
+                if nxt:
+                    chunks.append(nxt)
+                if nxt.endswith("]"):
+                    break
+            rhs = " ".join(chunks)
+        current[key] = _parse_toml_value(rhs)
+    return root
+
+
+def find_manifest_dir(
+    root: Path, configured_dir: str, manifest_filename: str = "metadata.txt"
+) -> Path:
     if configured_dir:
         candidate = root / configured_dir.strip("/")
-        if (candidate / "metadata.txt").is_file():
+        if (candidate / manifest_filename).is_file():
             return candidate
         raise FileNotFoundError(
-            f"metadata.txt not found in configured plugin_dir {configured_dir!r}"
+            f"{manifest_filename} not found in configured plugin_dir {configured_dir!r}"
         )
 
-    if (root / "metadata.txt").is_file():
+    if (root / manifest_filename).is_file():
         return root
 
     matches = sorted(
         p.parent
-        for p in root.glob("*/metadata.txt")
+        for p in root.glob(f"*/{manifest_filename}")
         if p.parent.name not in DEFAULT_EXCLUDES
     )
     if len(matches) == 1:
@@ -151,9 +276,15 @@ def find_metadata_dir(root: Path, configured_dir: str) -> Path:
     if len(matches) > 1:
         names = ", ".join(m.name for m in matches)
         raise ValueError(
-            f"Multiple subdirectories contain metadata.txt ({names}); set 'plugin_dir' in repos.json"
+            f"Multiple subdirectories contain {manifest_filename} ({names}); set 'plugin_dir' in repos.json"
         )
-    raise FileNotFoundError("Could not find metadata.txt at repo root or 1 level deep")
+    raise FileNotFoundError(
+        f"Could not find {manifest_filename} at repo root or 1 level deep"
+    )
+
+
+def find_metadata_dir(root: Path, configured_dir: str) -> Path:
+    return find_manifest_dir(root, configured_dir, "metadata.txt")
 
 
 def parse_metadata(metadata_path: Path) -> dict[str, str]:
@@ -164,12 +295,20 @@ def parse_metadata(metadata_path: Path) -> dict[str, str]:
     return {k.lower(): v.strip() for k, v in parser["general"].items()}
 
 
-def should_exclude(rel_parts: tuple[str, ...], extra_excludes: set[str]) -> bool:
+def should_exclude(
+    rel_parts: tuple[str, ...],
+    extra_excludes: set[str],
+    extra_globs: tuple[str, ...] = (),
+) -> bool:
     for part in rel_parts:
         if part in DEFAULT_EXCLUDES or part in extra_excludes:
             return True
+    rel_posix = "/".join(rel_parts)
     name = rel_parts[-1]
-    return any(fnmatch.fnmatch(name, pat) for pat in DEFAULT_EXCLUDE_GLOBS)
+    for pat in DEFAULT_EXCLUDE_GLOBS + extra_globs:
+        if fnmatch.fnmatch(name, pat) or fnmatch.fnmatch(rel_posix, pat.lstrip("/")):
+            return True
+    return False
 
 
 def package_plugin_dir(
@@ -177,6 +316,7 @@ def package_plugin_dir(
     package_name: str,
     dest_zip: Path,
     extra_excludes: set[str],
+    extra_globs: tuple[str, ...] = (),
 ) -> None:
     dest_zip.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(dest_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -184,9 +324,9 @@ def package_plugin_dir(
             if item.is_dir():
                 continue
             rel = item.relative_to(plugin_src)
-            if should_exclude(rel.parts, extra_excludes):
+            if should_exclude(rel.parts, extra_excludes, extra_globs):
                 continue
-            arcname = Path(package_name) / rel
+            arcname = (Path(package_name) / rel) if package_name else rel
             zf.write(item, arcname.as_posix())
 
 
@@ -234,6 +374,61 @@ def merge_tags(*sources: Any) -> str:
     return ", ".join(merged)
 
 
+def fetch_entry_source(
+    entry: dict[str, Any],
+    repo: str,
+    ref: str,
+    release: dict[str, Any] | None,
+    work_dir: Path,
+) -> Path:
+    repo_slug = repo.split("/")[-1]
+    extract_dir = Path(tempfile.mkdtemp(dir=work_dir, prefix=f"{repo_slug}_"))
+
+    # If a release has a single/matching .zip asset, extract it first so pre-built
+    # packages (e.g., with compiled resources/translations/wheels) keep their build artifacts.
+    if release and entry.get("prefer_release_asset", True):
+        zip_assets = [
+            a for a in release.get("assets", []) if a.get("name", "").lower().endswith(".zip")
+        ]
+        if zip_assets:
+            asset = zip_assets[0]
+            raw_zip = fetch_bytes(asset["url"], accept="application/octet-stream")
+            with zipfile.ZipFile(io.BytesIO(raw_zip)) as zf:
+                zf.extractall(extract_dir)
+            return extract_dir
+
+    zip_url = f"https://api.github.com/repos/{repo}/zipball/{ref}"
+    raw_zip = fetch_bytes(zip_url)
+    tmp_extract = extract_dir / "_raw"
+    with zipfile.ZipFile(io.BytesIO(raw_zip)) as zf:
+        zf.extractall(tmp_extract)
+    top_dirs = [p for p in tmp_extract.iterdir() if p.is_dir()]
+    if len(top_dirs) != 1:
+        raise RuntimeError(f"{repo}: unexpected archive layout")
+    return top_dirs[0]
+
+
+def resolve_entry_targets(
+    entry: dict[str, Any], repo: str
+) -> list[tuple[str, dict[str, Any] | None]]:
+    prefer_release = entry.get("prefer_release", True)
+    include_prereleases = entry.get("include_prereleases", False)
+    fallback_to_default = entry.get("fallback_to_default_branch", True)
+    explicit_ref = (entry.get("ref") or "").strip()
+
+    if explicit_ref:
+        return [(explicit_ref, None)]
+
+    if prefer_release:
+        releases = get_latest_releases(repo, include_prereleases=include_prereleases)
+        if releases:
+            return [(rel["tag_name"], rel) for rel in releases]
+
+    if not fallback_to_default:
+        raise RuntimeError(f"{repo}: no release found and fallback_to_default_branch is false")
+    return [(get_repo_info(repo)["default_branch"], None)]
+
+
 def build_plugin_from_ref(
     entry: dict[str, Any],
     repo: str,
@@ -246,36 +441,8 @@ def build_plugin_from_ref(
 ) -> dict[str, str]:
     repo_slug = repo.split("/")[-1]
     repo_web_url = f"https://github.com/{repo}"
-    extract_dir = Path(tempfile.mkdtemp(dir=work_dir, prefix=f"{repo_slug}_"))
-
-    # If a release has a single/matching .zip asset, extract it first so pre-built
-    # plugins (e.g., with compiled resources/translations) keep their build artifacts.
-    used_release_asset = False
-    if release and entry.get("prefer_release_asset", True):
-        zip_assets = [
-            a for a in release.get("assets", []) if a.get("name", "").lower().endswith(".zip")
-        ]
-        if zip_assets:
-            asset = zip_assets[0]
-            raw_zip = fetch_bytes(asset["url"], accept="application/octet-stream")
-            with zipfile.ZipFile(io.BytesIO(raw_zip)) as zf:
-                zf.extractall(extract_dir)
-            used_release_asset = True
-
-    if not used_release_asset:
-        zip_url = f"https://api.github.com/repos/{repo}/zipball/{ref}"
-        raw_zip = fetch_bytes(zip_url)
-        tmp_extract = extract_dir / "_raw"
-        with zipfile.ZipFile(io.BytesIO(raw_zip)) as zf:
-            zf.extractall(tmp_extract)
-        top_dirs = [p for p in tmp_extract.iterdir() if p.is_dir()]
-        if len(top_dirs) != 1:
-            raise RuntimeError(f"{repo}: unexpected archive layout")
-        source_root = top_dirs[0]
-    else:
-        source_root = extract_dir
-
-    plugin_src = find_metadata_dir(source_root, entry.get("plugin_dir", ""))
+    source_root = fetch_entry_source(entry, repo, ref, release, work_dir)
+    plugin_src = find_manifest_dir(source_root, entry.get("plugin_dir", ""), "metadata.txt")
     meta = parse_metadata(plugin_src / "metadata.txt")
 
     if entry.get("package_name"):
@@ -367,36 +534,136 @@ def process_qgis_entry(
     default_tags: Any = (),
 ) -> list[dict[str, str]]:
     repo = normalize_repo_slug(entry["repo"])
-    prefer_release = entry.get("prefer_release", True)
-    include_prereleases = entry.get("include_prereleases", False)
-    fallback_to_default = entry.get("fallback_to_default_branch", True)
-    explicit_ref = (entry.get("ref") or "").strip()
-
-    if explicit_ref:
-        return [
-            build_plugin_from_ref(
-                entry, repo, explicit_ref, None, base_url, qgis_dir, work_dir, default_tags
-            )
-        ]
-
-    if prefer_release:
-        releases = get_latest_releases(repo, include_prereleases=include_prereleases)
-        if releases:
-            return [
-                build_plugin_from_ref(
-                    entry, repo, rel["tag_name"], rel, base_url, qgis_dir, work_dir, default_tags
-                )
-                for rel in releases
-            ]
-
-    if not fallback_to_default:
-        raise RuntimeError(f"{repo}: no release found and fallback_to_default_branch is false")
-    default_branch = get_repo_info(repo)["default_branch"]
     return [
         build_plugin_from_ref(
-            entry, repo, default_branch, None, base_url, qgis_dir, work_dir, default_tags
+            entry, repo, ref, rel, base_url, qgis_dir, work_dir, default_tags
         )
+        for ref, rel in resolve_entry_targets(entry, repo)
     ]
+
+
+def build_blender_from_ref(
+    entry: dict[str, Any],
+    repo: str,
+    ref: str,
+    release: dict[str, Any] | None,
+    base_url: str,
+    blender_dir: Path,
+    work_dir: Path,
+    default_tags: Any = (),
+) -> dict[str, Any]:
+    repo_slug = repo.split("/")[-1]
+    repo_web_url = f"https://github.com/{repo}"
+    source_root = fetch_entry_source(entry, repo, ref, release, work_dir)
+    ext_src = find_manifest_dir(source_root, entry.get("plugin_dir", ""), "blender_manifest.toml")
+    manifest = parse_toml(ext_src / "blender_manifest.toml")
+
+    ext_id = sanitize_package_name(str(manifest.get("id") or repo_slug))
+    version = str(manifest.get("version") or ref.lstrip("v"))
+    version_suffix = entry.get("version_suffix", "")
+    if version_suffix and not version.endswith(version_suffix):
+        version = f"{version}{version_suffix}"
+
+    name = str(manifest.get("name") or ext_id)
+    tagline = str(manifest.get("tagline") or f"{name} extension")
+    maintainer = str(manifest.get("maintainer") or repo.split("/")[0])
+    ext_type = str(manifest.get("type") or "add-on")
+    schema_version = str(manifest.get("schema_version") or "1.0.0")
+    blender_min = str(manifest.get("blender_version_min") or "4.2.0")
+
+    license_raw = manifest.get("license") or ["SPDX:GPL-3.0-or-later"]
+    license_list = [license_raw] if isinstance(license_raw, str) else list(license_raw)
+
+    build_cfg = manifest.get("build") or {}
+    manifest_excludes = build_cfg.get("paths_exclude_pattern") or []
+    extra_excludes = set(entry.get("exclude", []))
+    extra_globs = tuple(
+        str(p).strip().rstrip("/") for p in manifest_excludes if str(p).strip()
+    )
+
+    safe_version = re.sub(r"[^a-zA-Z0-9._-]", "_", version)
+    zip_filename = f"{ext_id}-{safe_version}.zip"
+    zip_dest = blender_dir / "zips" / zip_filename
+    # Blender extensions require blender_manifest.toml directly at the root of the ZIP.
+    package_plugin_dir(ext_src, "", zip_dest, extra_excludes, extra_globs)
+
+    zip_bytes = zip_dest.read_bytes()
+    archive_hash = f"sha256:{hashlib.sha256(zip_bytes).hexdigest()}"
+
+    record: dict[str, Any] = {
+        "schema_version": schema_version,
+        "id": ext_id,
+        "name": name,
+        "tagline": tagline,
+        "version": version,
+        "type": ext_type,
+        "maintainer": maintainer,
+        "license": license_list,
+        "blender_version_min": blender_min,
+        "archive_url": f"./zips/{zip_filename}",
+        "archive_size": len(zip_bytes),
+        "archive_hash": archive_hash,
+    }
+
+    for optional_key in (
+        "blender_version_max",
+        "website",
+        "copyright",
+        "platforms",
+        "permissions",
+        "wheels",
+    ):
+        if optional_key in manifest and manifest[optional_key] not in (None, "", []):
+            record[optional_key] = manifest[optional_key]
+
+    record.setdefault("website", repo_web_url)
+    merged_tags = merge_tags(manifest.get("tags", []), default_tags, entry.get("tags"), entry.get("extra_tags"))
+    if merged_tags:
+        record["tags"] = [t.strip() for t in merged_tags.split(",") if t.strip()]
+
+    return {
+        "index_entry": record,
+        "display": {
+            "id": ext_id,
+            "name": name,
+            "tagline": tagline,
+            "version": version,
+            "type": ext_type,
+            "maintainer": maintainer,
+            "blender_version_min": blender_min,
+            "website": str(record.get("website") or repo_web_url),
+            "repository": repo_web_url,
+            "download_url": f"{base_url}/blender/zips/{zip_filename}",
+            "file_name": zip_filename,
+            "experimental": bool(release and release.get("prerelease")),
+        },
+    }
+
+
+def process_blender_entry(
+    entry: dict[str, Any],
+    base_url: str,
+    blender_dir: Path,
+    work_dir: Path,
+    default_tags: Any = (),
+) -> list[dict[str, Any]]:
+    repo = normalize_repo_slug(entry["repo"])
+    return [
+        build_blender_from_ref(
+            entry, repo, ref, rel, base_url, blender_dir, work_dir, default_tags
+        )
+        for ref, rel in resolve_entry_targets(entry, repo)
+    ]
+
+
+def write_blender_index_json(items: list[dict[str, Any]], output_path: Path) -> None:
+    payload = {
+        "version": "v1",
+        "blocklist": [],
+        "data": items,
+    }
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
 def write_plugins_xml(plugins: list[dict[str, str]], output_path: Path) -> None:
@@ -440,15 +707,17 @@ def write_index_html(
     config: dict[str, Any],
     main_plugins: list[dict[str, str]],
     exp_plugins: list[dict[str, str]],
+    blender_displays: list[dict[str, Any]],
     base_url: str,
     output_path: Path,
 ) -> None:
     title = html.escape(config.get("title") or "Plugin Repository")
     description = html.escape(
-        config.get("description") or "Custom QGIS plugin repository."
+        config.get("description") or "Custom QGIS and Blender plugin repository."
     )
     qgis_xml_url = html.escape(f"{base_url}/qgis/plugins.xml")
     qgis_exp_url = html.escape(f"{base_url}/qgis/plugins-experimental.xml")
+    blender_json_url = html.escape(f"{base_url}/blender/index.json")
     updated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
     all_plugins: list[dict[str, str]] = []
@@ -506,6 +775,52 @@ def write_index_html(
       <button class="copy-btn" type="button" onclick="navigator.clipboard.writeText(document.getElementById('qgis-exp-url').textContent)">Copy URL</button>
     </div>"""
 
+    blender_setup_block = ""
+    blender_list_block = ""
+    if blender_displays:
+        blender_cards = []
+        for b in blender_displays:
+            b_badges = [f"v{html.escape(b['version'])}", f"Blender {html.escape(b['blender_version_min'])}+"]
+            if b.get("experimental"):
+                b_badges.append("Pre-release")
+            b_badge_markup = " ".join(f'<span class="badge">{badge}</span>' for badge in b_badges)
+            blender_cards.append(
+                f"""
+            <article class="card">
+              <div class="card-header">
+                <div>
+                  <h3>{html.escape(b['name'])}</h3>
+                  <div class="meta">by {html.escape(b['maintainer'])} · {b_badge_markup}</div>
+                </div>
+              </div>
+              <p>{html.escape(b['tagline'])}</p>
+              <div class="links">
+                <a href="{html.escape(b['repository'])}">Source on GitHub</a>
+                <a href="{html.escape(b['download_url'])}">Download ZIP</a>
+              </div>
+            </article>
+            """
+            )
+        blender_setup_block = f"""
+  <section class="setup-box">
+    <h2>How to add this repository in Blender (4.2+)</h2>
+    <div class="url-row">
+      <code class="repo-url" id="blender-url">{blender_json_url}</code>
+      <button class="copy-btn" type="button" onclick="navigator.clipboard.writeText(document.getElementById('blender-url').textContent)">Copy URL</button>
+    </div>
+    <ol>
+      <li>Open Blender 4.2 or newer and go to <strong>Edit → Preferences → Get Extensions</strong>.</li>
+      <li>Click the <strong>Repositories</strong> dropdown (top-right) and choose <strong>+ → Add Remote Repository</strong>.</li>
+      <li>Paste the URL above (optionally enable <em>Check for Updates on Startup</em>), then click <strong>Create</strong>.</li>
+      <li>Install and update extensions directly from the <strong>Get Extensions</strong> list.</li>
+    </ol>
+  </section>"""
+        blender_list_block = f"""
+  <h2>Available Blender Extensions ({len(blender_displays)})</h2>
+  <section class="grid">
+    {"".join(blender_cards)}
+  </section>"""
+
     page = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -554,12 +869,12 @@ def write_index_html(
       <li>Switch to the <strong>All</strong> (or <strong>Not installed</strong>) tab to install and update plugins.</li>
       <li>Searching for <strong>RDG</strong> should filter out most of the non RDG plugins.</li>
     </ol>
-  </section>
+  </section>{blender_setup_block}
 
   <h2>Available QGIS Plugins ({len(all_plugins)})</h2>
   <section class="grid">
     {plugins_section}
-  </section>
+  </section>{blender_list_block}
 
   <footer>Last synced: {updated_at}</footer>
 </body>
@@ -569,7 +884,7 @@ def write_index_html(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Build QGIS plugin repository.")
+    parser = argparse.ArgumentParser(description="Build QGIS and Blender plugin repositories.")
     parser.add_argument("--config", default="repos.json", help="Path to repos.json")
     parser.add_argument("--output-dir", default="site", help="Output directory for Pages")
     parser.add_argument(
@@ -588,16 +903,20 @@ def main() -> int:
         shutil.rmtree(out_dir)
     qgis_dir = out_dir / "qgis"
     qgis_dir.mkdir(parents=True, exist_ok=True)
+    blender_dir = out_dir / "blender"
     (out_dir / ".nojekyll").write_text("", encoding="utf-8")
 
     default_tags = config.get("default_tags", [])
     main_plugins: list[dict[str, str]] = []
     exp_plugins: list[dict[str, str]] = []
+    blender_index_items: list[dict[str, Any]] = []
+    blender_displays: list[dict[str, Any]] = []
+
     with tempfile.TemporaryDirectory() as tmp:
         work_dir = Path(tmp)
         for entry in config.get("qgis", []):
             if not entry.get("enabled", True):
-                print(f"Skipping disabled entry: {entry.get('repo')}")
+                print(f"Skipping disabled QGIS entry: {entry.get('repo')}")
                 continue
             print(f"Syncing QGIS plugin: {entry['repo']}")
             for plugin in process_qgis_entry(entry, base_url, qgis_dir, work_dir, default_tags):
@@ -613,12 +932,28 @@ def main() -> int:
                     f"({plugin['file_name']}, channel={channel}, experimental={plugin['experimental']})"
                 )
 
+        for entry in config.get("blender", []):
+            if not entry.get("enabled", True):
+                print(f"Skipping disabled Blender entry: {entry.get('repo')}")
+                continue
+            print(f"Syncing Blender extension: {entry['repo']}")
+            for built in process_blender_entry(entry, base_url, blender_dir, work_dir, default_tags):
+                blender_index_items.append(built["index_entry"])
+                blender_displays.append(built["display"])
+                disp = built["display"]
+                print(f"  -> {disp['name']} v{disp['version']} ({disp['file_name']})")
+
     write_plugins_xml(main_plugins, qgis_dir / "plugins.xml")
     if exp_plugins:
         write_plugins_xml(exp_plugins, qgis_dir / "plugins-experimental.xml")
-    write_index_html(config, main_plugins, exp_plugins, base_url, out_dir / "index.html")
+    if blender_index_items:
+        write_blender_index_json(blender_index_items, blender_dir / "index.json")
+    write_index_html(
+        config, main_plugins, exp_plugins, blender_displays, base_url, out_dir / "index.html"
+    )
     print(
-        f"Built {len(main_plugins)} main and {len(exp_plugins)} experimental QGIS plugin entry/entries into {out_dir}/"
+        f"Built {len(main_plugins)} main QGIS, {len(exp_plugins)} experimental QGIS, "
+        f"and {len(blender_index_items)} Blender extension entry/entries into {out_dir}/"
     )
     return 0
 

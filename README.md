@@ -2,7 +2,8 @@
 
 Central GitHub Pages repository that packages your QGIS plugins from GitHub and publishes:
 
-- `https://<user-or-org>.github.io/<repo>/qgis/plugins.xml` — QGIS custom plugin repository URL
+- `https://<user-or-org>.github.io/<repo>/qgis/plugins.xml` — Main QGIS custom plugin repository URL
+- `https://<user-or-org>.github.io/<repo>/qgis/plugins-experimental.xml` — Optional separate experimental QGIS repository URL (generated whenever experimental entries are configured)
 - `https://<user-or-org>.github.io/<repo>/qgis/zips/...` — Clean QGIS-compatible `.zip` packages
 - `https://<user-or-org>.github.io/<repo>/` — Landing page with copy-paste setup instructions for colleagues and students
 
@@ -32,15 +33,19 @@ Edit [`repos.json`](repos.json) and add entries under `"qgis"` (set `"enabled": 
 ### Entry options in `repos.json`
 | Field | Default | Description |
 | :--- | :--- | :--- |
-| `repo` | *(required)* | GitHub `owner/name` of the plugin repository. |
+| `repo` | *(required)* | GitHub `owner/name` or full `https://github.com/owner/name` URL of the plugin repository. |
 | `enabled` | `true` | Set to `false` to temporarily skip an entry. |
-| `ref` | auto | Specific git branch or tag (e.g. `"main"` or `"v1.2.0"`). If omitted, uses the latest GitHub Release (or falls back to the default branch). |
+| `ref` | auto | Specific git branch or tag (e.g. `"main"`, `"dev"`, or `"v1.2.0"`). If omitted, uses the latest GitHub Release (or falls back to the default branch). |
 | `prefer_release` | `true` | Use the latest GitHub Release tag when `ref` is omitted. |
+| `include_prereleases` | `false` | When `prefer_release` is `true`, also publish any GitHub Pre-release newer than the latest stable release as an experimental entry (in both `plugins.xml` and `plugins-experimental.xml`) from the same single `repos.json` entry. |
 | `fallback_to_default_branch` | `true` | If a repo has no GitHub Releases yet, build from its default branch (`main`/`master`). |
 | `prefer_release_asset` | `true` | If the latest GitHub Release already has a `.zip` asset, use its contents (keeping any pre-built artifacts). |
 | `plugin_dir` | auto | Subdirectory containing `metadata.txt` (auto-detected at repo root or 1 level deep if omitted). |
 | `package_name` | auto | Folder name inside the `.zip` (must be a valid Python identifier without hyphens). Defaults to `plugin_dir` name or sanitized repo name. |
-| `experimental` | from `metadata.txt` | Override `<experimental>` flag in `plugins.xml`. |
+| `experimental` | from release / `metadata.txt` | Override `<experimental>` flag in `plugins.xml` (automatically `true` for GitHub Pre-releases). |
+| `channel` | `"both"` if experimental, else `"main"` | Where to publish: `"main"` (`plugins.xml` only), `"experimental"` (`plugins-experimental.xml` only), or `"both"` (`plugins.xml` with `<experimental>True</experimental>` + `plugins-experimental.xml` with `<experimental>False</experimental>`). |
+| `version_suffix` | `""` | Optional suffix appended to `version` (e.g. `"-dev"` when tracking a branch). |
+| `name_suffix` | `""` | Optional suffix appended to the displayed plugin name (e.g. `" (Dev)"`). |
 | `deprecated` | from `metadata.txt` | Override `<deprecated>` flag in `plugins.xml`. |
 | `exclude` | `[]` | Extra folder/file names to omit from the generated `.zip`. |
 

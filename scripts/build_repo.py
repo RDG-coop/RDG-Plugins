@@ -69,14 +69,33 @@ def get_repo_info(repo: str) -> dict[str, Any]:
     return fetch_json(f"https://api.github.com/repos/{repo}")
 
 
-def get_latest_release(repo: str) -> dict[str, Any] | None:
-    url = f"https://api.github.com/repos/{repo}/releases/latest"
-    try:
-        return fetch_json(url)
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            return None
-        raise
+def get_latest_releases(repo: str, include_prereleases: bool = False) -> list[dict[str, Any]]:
+    """Return latest stable release, plus a newer pre-release if include_prereleases is True."""
+    if not include_prereleases:
+        url = f"https://api.github.com/repos/{repo}/releases/latest"
+        try:
+            return [fetch_json(url)]
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return []
+            raise
+
+    releases = fetch_json(f"https://api.github.com/repos/{repo}/releases?per_page=20")
+    published = [rel for rel in releases if not rel.get("draft", False)]
+    selected: list[dict[str, Any]] = []
+    newer_prerelease: dict[str, Any] | None = None
+
+    for rel in published:
+        if rel.get("prerelease", False):
+            if newer_prerelease is None:
+                newer_prerelease = rel
+        else:
+            selected.append(rel)
+            break
+
+    if newer_prerelease is not None:
+        selected.append(newer_prerelease)
+    return selected
 
 
 def sanitize_package_name(raw_name: str) -> str:
@@ -176,32 +195,17 @@ def normalize_repo_slug(raw_repo: str) -> str:
     return repo
 
 
-def process_qgis_entry(
+def build_plugin_from_ref(
     entry: dict[str, Any],
+    repo: str,
+    ref: str,
+    release: dict[str, Any] | None,
     base_url: str,
     qgis_dir: Path,
     work_dir: Path,
 ) -> dict[str, str]:
-    repo = normalize_repo_slug(entry["repo"])
     repo_slug = repo.split("/")[-1]
     repo_web_url = f"https://github.com/{repo}"
-
-    prefer_release = entry.get("prefer_release", True)
-    fallback_to_default = entry.get("fallback_to_default_branch", True)
-    explicit_ref = (entry.get("ref") or "").strip()
-
-    release = None
-    ref = explicit_ref
-    if not ref and prefer_release:
-        release = get_latest_release(repo)
-        if release:
-            ref = release["tag_name"]
-
-    if not ref:
-        if not fallback_to_default:
-            raise RuntimeError(f"{repo}: no release found and fallback_to_default_branch is false")
-        ref = get_repo_info(repo)["default_branch"]
-
     extract_dir = Path(tempfile.mkdtemp(dir=work_dir, prefix=f"{repo_slug}_"))
 
     # If a release has a single/matching .zip asset, extract it first so pre-built
@@ -242,7 +246,15 @@ def process_qgis_entry(
         package_name = sanitize_package_name(repo_slug)
 
     version = meta.get("version") or ref.lstrip("v")
+    version_suffix = entry.get("version_suffix", "")
+    if version_suffix and not version.endswith(version_suffix):
+        version = f"{version}{version_suffix}"
+
     name = meta.get("name") or package_name
+    name_suffix = entry.get("name_suffix", "")
+    if name_suffix and not name.endswith(name_suffix):
+        name = f"{name}{name_suffix}"
+
     description = meta.get("description") or f"{name} plugin"
     qgis_min = meta.get("qgisminimumversion") or "3.0"
     qgis_max = meta.get("qgismaximumversion", "")
@@ -253,12 +265,18 @@ def process_qgis_entry(
     tracker = meta.get("tracker") or f"{repo_web_url}/issues"
     tags = meta.get("tags", "")
     category = meta.get("category", "")
+    is_prerelease = bool(release and release.get("prerelease"))
     experimental = normalize_bool(
-        entry.get("experimental", meta.get("experimental")), default=False
+        True if is_prerelease else entry.get("experimental", meta.get("experimental")),
+        default=False,
     )
     deprecated = normalize_bool(
         entry.get("deprecated", meta.get("deprecated")), default=False
     )
+    default_channel = "both" if experimental == "True" else "main"
+    channel = (entry.get("channel") or default_channel).strip().lower()
+    if channel not in {"main", "experimental", "both"}:
+        raise ValueError(f"Invalid channel {channel!r}; expected 'main', 'experimental', or 'both'")
 
     safe_version = re.sub(r"[^a-zA-Z0-9._-]", "_", version)
     zip_filename = f"{package_name}-{safe_version}.zip"
@@ -296,7 +314,37 @@ def process_qgis_entry(
         "deprecated": deprecated,
         "icon": icon_url,
         "ref": ref,
+        "channel": channel,
     }
+
+
+def process_qgis_entry(
+    entry: dict[str, Any],
+    base_url: str,
+    qgis_dir: Path,
+    work_dir: Path,
+) -> list[dict[str, str]]:
+    repo = normalize_repo_slug(entry["repo"])
+    prefer_release = entry.get("prefer_release", True)
+    include_prereleases = entry.get("include_prereleases", False)
+    fallback_to_default = entry.get("fallback_to_default_branch", True)
+    explicit_ref = (entry.get("ref") or "").strip()
+
+    if explicit_ref:
+        return [build_plugin_from_ref(entry, repo, explicit_ref, None, base_url, qgis_dir, work_dir)]
+
+    if prefer_release:
+        releases = get_latest_releases(repo, include_prereleases=include_prereleases)
+        if releases:
+            return [
+                build_plugin_from_ref(entry, repo, rel["tag_name"], rel, base_url, qgis_dir, work_dir)
+                for rel in releases
+            ]
+
+    if not fallback_to_default:
+        raise RuntimeError(f"{repo}: no release found and fallback_to_default_branch is false")
+    default_branch = get_repo_info(repo)["default_branch"]
+    return [build_plugin_from_ref(entry, repo, default_branch, None, base_url, qgis_dir, work_dir)]
 
 
 def write_plugins_xml(plugins: list[dict[str, str]], output_path: Path) -> None:
@@ -338,7 +386,8 @@ def write_plugins_xml(plugins: list[dict[str, str]], output_path: Path) -> None:
 
 def write_index_html(
     config: dict[str, Any],
-    plugins: list[dict[str, str]],
+    main_plugins: list[dict[str, str]],
+    exp_plugins: list[dict[str, str]],
     base_url: str,
     output_path: Path,
 ) -> None:
@@ -347,12 +396,21 @@ def write_index_html(
         config.get("description") or "Custom QGIS plugin repository."
     )
     qgis_xml_url = html.escape(f"{base_url}/qgis/plugins.xml")
+    qgis_exp_url = html.escape(f"{base_url}/qgis/plugins-experimental.xml")
     updated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
+    all_plugins: list[dict[str, str]] = []
+    seen_keys: set[tuple[str, str, str]] = set()
+    for p in main_plugins + exp_plugins:
+        key = (p["package_name"], p["version"], p["channel"])
+        if key not in seen_keys:
+            seen_keys.add(key)
+            all_plugins.append(p)
+
     cards_html = []
-    for p in plugins:
+    for p in all_plugins:
         badges = [f"v{html.escape(p['version'])}", f"QGIS {html.escape(p['qgis_minimum_version'])}+"]
-        if p["experimental"] == "True":
+        if p["experimental"] == "True" or p["channel"] == "experimental":
             badges.append("Experimental")
         if p["deprecated"] == "True":
             badges.append("Deprecated")
@@ -386,6 +444,15 @@ def write_index_html(
         if cards_html
         else '<p class="empty">No plugins enabled yet. Add entries to <code>repos.json</code>.</p>'
     )
+
+    exp_url_block = ""
+    if exp_plugins:
+        exp_url_block = f"""
+    <p><strong>Experimental / Beta channel</strong> (optional—add this URL to test pre-releases without enabling experimental plugins globally in QGIS):</p>
+    <div class="url-row">
+      <code class="repo-url" id="qgis-exp-url">{qgis_exp_url}</code>
+      <button class="copy-btn" type="button" onclick="navigator.clipboard.writeText(document.getElementById('qgis-exp-url').textContent)">Copy URL</button>
+    </div>"""
 
     page = f"""<!DOCTYPE html>
 <html lang="en">
@@ -427,7 +494,7 @@ def write_index_html(
     <div class="url-row">
       <code class="repo-url" id="qgis-url">{qgis_xml_url}</code>
       <button class="copy-btn" type="button" onclick="navigator.clipboard.writeText(document.getElementById('qgis-url').textContent)">Copy URL</button>
-    </div>
+    </div>{exp_url_block}
     <ol>
       <li>Open QGIS and go to <strong>Plugins → Manage and Install Plugins…</strong></li>
       <li>Select the <strong>Settings</strong> tab, then click <strong>Add…</strong> under <em>Plugin Repositories</em>.</li>
@@ -436,7 +503,7 @@ def write_index_html(
     </ol>
   </section>
 
-  <h2>Available QGIS Plugins ({len(plugins)})</h2>
+  <h2>Available QGIS Plugins ({len(all_plugins)})</h2>
   <section class="grid">
     {plugins_section}
   </section>
@@ -470,7 +537,8 @@ def main() -> int:
     qgis_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / ".nojekyll").write_text("", encoding="utf-8")
 
-    plugins: list[dict[str, str]] = []
+    main_plugins: list[dict[str, str]] = []
+    exp_plugins: list[dict[str, str]] = []
     with tempfile.TemporaryDirectory() as tmp:
         work_dir = Path(tmp)
         for entry in config.get("qgis", []):
@@ -478,13 +546,26 @@ def main() -> int:
                 print(f"Skipping disabled entry: {entry.get('repo')}")
                 continue
             print(f"Syncing QGIS plugin: {entry['repo']}")
-            plugin = process_qgis_entry(entry, base_url, qgis_dir, work_dir)
-            plugins.append(plugin)
-            print(f"  -> {plugin['name']} v{plugin['version']} ({plugin['file_name']})")
+            for plugin in process_qgis_entry(entry, base_url, qgis_dir, work_dir):
+                channel = plugin["channel"]
+                if channel in {"main", "both"}:
+                    main_plugins.append(plugin)
+                if channel in {"experimental", "both"}:
+                    # Set experimental=False inside the dedicated experimental feed so
+                    # testers can opt into it without enabling experimental plugins globally.
+                    exp_plugins.append({**plugin, "experimental": "False"})
+                print(
+                    f"  -> {plugin['name']} v{plugin['version']} "
+                    f"({plugin['file_name']}, channel={channel}, experimental={plugin['experimental']})"
+                )
 
-    write_plugins_xml(plugins, qgis_dir / "plugins.xml")
-    write_index_html(config, plugins, base_url, out_dir / "index.html")
-    print(f"Built {len(plugins)} QGIS plugin(s) into {out_dir}/")
+    write_plugins_xml(main_plugins, qgis_dir / "plugins.xml")
+    if exp_plugins:
+        write_plugins_xml(exp_plugins, qgis_dir / "plugins-experimental.xml")
+    write_index_html(config, main_plugins, exp_plugins, base_url, out_dir / "index.html")
+    print(
+        f"Built {len(main_plugins)} main and {len(exp_plugins)} experimental QGIS plugin entry/entries into {out_dir}/"
+    )
     return 0
 
 

@@ -301,7 +301,8 @@ def build_plugin_from_ref(
         raise ValueError(f"Invalid channel {channel!r}; expected 'main', 'experimental', or 'both'")
 
     safe_version = re.sub(r"[^a-zA-Z0-9._-]", "_", version)
-    zip_filename = f"{package_name}-{safe_version}.zip"
+    # QGIS pyplugin_installer splits file_name at the first '.' to determine the target plugin directory.
+    zip_filename = f"{package_name}.{safe_version}.zip"
     zip_dest = qgis_dir / "zips" / zip_filename
     extra_excludes = set(entry.get("exclude", []))
     package_plugin_dir(plugin_src, package_name, zip_dest, extra_excludes)

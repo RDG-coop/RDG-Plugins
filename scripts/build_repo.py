@@ -552,6 +552,7 @@ def write_index_html(
       <li>Select the <strong>Settings</strong> tab, then click <strong>Add…</strong> under <em>Plugin Repositories</em>.</li>
       <li>Give it a name and paste the URL above, then click <strong>OK</strong>.</li>
       <li>Switch to the <strong>All</strong> (or <strong>Not installed</strong>) tab to install and update plugins.</li>
+      <li>Searching for <strong>RDG</strong> should filter out most of the non RDG plugins.</li>
     </ol>
   </section>
 

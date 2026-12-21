@@ -217,6 +217,23 @@ def normalize_repo_slug(raw_repo: str) -> str:
     return repo
 
 
+def merge_tags(*sources: Any) -> str:
+    """Merge comma-separated tag strings or lists into a deduplicated comma-separated string."""
+    seen: set[str] = set()
+    merged: list[str] = []
+    for src in sources:
+        if not src:
+            continue
+        items = src.split(",") if isinstance(src, str) else src
+        for raw in items:
+            tag = str(raw).strip()
+            key = tag.lower()
+            if tag and key not in seen:
+                seen.add(key)
+                merged.append(tag)
+    return ", ".join(merged)
+
+
 def build_plugin_from_ref(
     entry: dict[str, Any],
     repo: str,
@@ -225,6 +242,7 @@ def build_plugin_from_ref(
     base_url: str,
     qgis_dir: Path,
     work_dir: Path,
+    default_tags: Any = (),
 ) -> dict[str, str]:
     repo_slug = repo.split("/")[-1]
     repo_web_url = f"https://github.com/{repo}"
@@ -285,7 +303,7 @@ def build_plugin_from_ref(
     homepage = meta.get("homepage") or repo_web_url
     repository = meta.get("repository") or repo_web_url
     tracker = meta.get("tracker") or f"{repo_web_url}/issues"
-    tags = meta.get("tags", "")
+    tags = merge_tags(meta.get("tags", ""), default_tags, entry.get("tags"), entry.get("extra_tags"))
     category = meta.get("category", "")
     is_prerelease = bool(release and release.get("prerelease"))
     experimental = normalize_bool(
@@ -346,6 +364,7 @@ def process_qgis_entry(
     base_url: str,
     qgis_dir: Path,
     work_dir: Path,
+    default_tags: Any = (),
 ) -> list[dict[str, str]]:
     repo = normalize_repo_slug(entry["repo"])
     prefer_release = entry.get("prefer_release", True)
@@ -354,20 +373,30 @@ def process_qgis_entry(
     explicit_ref = (entry.get("ref") or "").strip()
 
     if explicit_ref:
-        return [build_plugin_from_ref(entry, repo, explicit_ref, None, base_url, qgis_dir, work_dir)]
+        return [
+            build_plugin_from_ref(
+                entry, repo, explicit_ref, None, base_url, qgis_dir, work_dir, default_tags
+            )
+        ]
 
     if prefer_release:
         releases = get_latest_releases(repo, include_prereleases=include_prereleases)
         if releases:
             return [
-                build_plugin_from_ref(entry, repo, rel["tag_name"], rel, base_url, qgis_dir, work_dir)
+                build_plugin_from_ref(
+                    entry, repo, rel["tag_name"], rel, base_url, qgis_dir, work_dir, default_tags
+                )
                 for rel in releases
             ]
 
     if not fallback_to_default:
         raise RuntimeError(f"{repo}: no release found and fallback_to_default_branch is false")
     default_branch = get_repo_info(repo)["default_branch"]
-    return [build_plugin_from_ref(entry, repo, default_branch, None, base_url, qgis_dir, work_dir)]
+    return [
+        build_plugin_from_ref(
+            entry, repo, default_branch, None, base_url, qgis_dir, work_dir, default_tags
+        )
+    ]
 
 
 def write_plugins_xml(plugins: list[dict[str, str]], output_path: Path) -> None:
@@ -560,6 +589,7 @@ def main() -> int:
     qgis_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / ".nojekyll").write_text("", encoding="utf-8")
 
+    default_tags = config.get("default_tags", [])
     main_plugins: list[dict[str, str]] = []
     exp_plugins: list[dict[str, str]] = []
     with tempfile.TemporaryDirectory() as tmp:
@@ -569,7 +599,7 @@ def main() -> int:
                 print(f"Skipping disabled entry: {entry.get('repo')}")
                 continue
             print(f"Syncing QGIS plugin: {entry['repo']}")
-            for plugin in process_qgis_entry(entry, base_url, qgis_dir, work_dir):
+            for plugin in process_qgis_entry(entry, base_url, qgis_dir, work_dir, default_tags):
                 channel = plugin["channel"]
                 if channel in {"main", "both"}:
                     main_plugins.append(plugin)

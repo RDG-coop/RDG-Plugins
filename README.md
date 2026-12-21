@@ -47,6 +47,7 @@ Edit [`repos.json`](repos.json) and add entries under `"qgis"` (set `"enabled": 
 | `version_suffix` | `""` | Optional suffix appended to `version` (e.g. `"-dev"` when tracking a branch). |
 | `name_suffix` | `""` | Optional suffix appended to the displayed plugin name (e.g. `" (Dev)"`). |
 | `deprecated` | from `metadata.txt` | Override `<deprecated>` flag in `plugins.xml`. |
+| `tags` | `[]` | Extra tags to add to `<tags>` in `plugins.xml` (merged with `metadata.txt` and top-level `default_tags`). |
 | `exclude` | `[]` | Extra folder/file names to omit from the generated `.zip`. |
 
 ## 2. Publish to GitHub

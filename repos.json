@@ -1,6 +1,7 @@
 {
   "title": "RDG Plugins",
   "description": "Custom QGIS (and future Blender/software) plugins for colleagues and students.",
+  "default_tags": ["rdg"],
   "qgis": [
     {
       "enabled": true,

@@ -73,6 +73,14 @@
       "release_asset": "ridge_blender-*.zip",
       "include_prereleases": true,
       "fallback_to_default_branch": false
+    },
+    {
+      "enabled": true,
+      "repo": "baswein/BlenderGIS",
+      "plugin_dir": "",
+      "prefer_release": true,
+      "include_prereleases": true,
+      "fallback_to_default_branch": true
     }
   ]
 }

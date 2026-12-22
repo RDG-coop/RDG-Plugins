@@ -317,6 +317,7 @@ def package_plugin_dir(
     dest_zip: Path,
     extra_excludes: set[str],
     extra_globs: tuple[str, ...] = (),
+    file_overrides: dict[str, bytes] | None = None,
 ) -> None:
     dest_zip.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(dest_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -327,7 +328,47 @@ def package_plugin_dir(
             if should_exclude(rel.parts, extra_excludes, extra_globs):
                 continue
             arcname = (Path(package_name) / rel) if package_name else rel
-            zf.write(item, arcname.as_posix())
+            rel_posix = rel.as_posix()
+            if file_overrides and rel_posix in file_overrides:
+                zf.writestr(arcname.as_posix(), file_overrides[rel_posix])
+            else:
+                zf.write(item, arcname.as_posix())
+
+
+def inject_metadata_tags(metadata_text: str, merged_tags: str) -> str:
+    """Update or insert tags= inside [general] of metadata.txt while preserving other lines."""
+    lines = metadata_text.splitlines()
+    out: list[str] = []
+    in_general = False
+    replaced = False
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        section_match = re.match(r"^\s*\[([^\]]+)\]\s*$", line)
+        if section_match:
+            if in_general and not replaced:
+                out.append(f"tags={merged_tags}")
+                replaced = True
+            in_general = section_match.group(1).strip().lower() == "general"
+            out.append(line)
+            i += 1
+            continue
+
+        if in_general and not replaced and re.match(r"^\s*tags\s*[=:]", line, re.IGNORECASE):
+            out.append(f"tags={merged_tags}")
+            replaced = True
+            i += 1
+            # Skip any continuation lines belonging to the original tags value.
+            while i < len(lines) and lines[i][:1] in (" ", "\t") and lines[i].strip():
+                i += 1
+            continue
+
+        out.append(line)
+        i += 1
+
+    if in_general and not replaced:
+        out.append(f"tags={merged_tags}")
+    return "\n".join(out) + "\n"
 
 
 def normalize_bool(value: Any, default: bool = False) -> str:
@@ -500,7 +541,14 @@ def build_plugin_from_ref(
     zip_filename = f"{package_name}.{safe_version}.zip"
     zip_dest = qgis_dir / "zips" / zip_filename
     extra_excludes = set(entry.get("exclude", []))
-    package_plugin_dir(plugin_src, package_name, zip_dest, extra_excludes)
+    file_overrides: dict[str, bytes] | None = None
+    if tags and tags != meta.get("tags", ""):
+        raw_meta = (plugin_src / "metadata.txt").read_text(encoding="utf-8")
+        updated_meta = inject_metadata_tags(raw_meta, tags)
+        file_overrides = {"metadata.txt": updated_meta.encode("utf-8")}
+    package_plugin_dir(
+        plugin_src, package_name, zip_dest, extra_excludes, file_overrides=file_overrides
+    )
 
     icon_url = ""
     icon_rel = meta.get("icon", "").lstrip("/")
@@ -627,7 +675,8 @@ def build_blender_from_ref(
             record[optional_key] = manifest[optional_key]
 
     record.setdefault("website", repo_web_url)
-    merged_tags = merge_tags(manifest.get("tags", []), default_tags, entry.get("tags"), entry.get("extra_tags"))
+    # Blender restricts tags to its predefined official list, so do not inject QGIS default_tags here.
+    merged_tags = merge_tags(manifest.get("tags", []), entry.get("tags"), entry.get("extra_tags"))
     if merged_tags:
         record["tags"] = [t.strip() for t in merged_tags.split(",") if t.strip()]
 

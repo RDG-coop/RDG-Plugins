@@ -54,6 +54,7 @@ Make sure the plugin repo has a valid `metadata.txt` and `__init__.py`, then add
 * **`package_name`**: Must be a valid, lowercase/underscore Python folder name matching the plugin folder (no hyphens).
 * **`plugin_dir`**: Leave `""` if `metadata.txt` is at the repo root or 1 folder deep. Set it explicitly for deeper paths (e.g. `"qgis/ridge_qgis"`) or monorepos.
 * **Repos with multiple tools** (e.g. Blender + QGIS in one repo): Add `"prefer_release_asset": false` if GitHub Releases attach non-QGIS `.zip` assets so the builder always packages from `plugin_dir`.
+* **Plugins with a build step** (e.g. Ridge, whose release zips contain files that are not in the source folder): Set `"release_asset"` to the name of the release `.zip` to use (e.g. `"ridge_qgis-*.zip"`), `"plugin_dir"` to the folder inside that zip, and `"fallback_to_default_branch": false`.
 
 ### 2. Add a Blender 4.2+ Extension
 Make sure the extension repo has a `blender_manifest.toml` at its root (or 1 folder deep), then add an object under `"blender"` in [`repos.json`](repos.json):
@@ -93,6 +94,7 @@ Make sure the extension repo has a `blender_manifest.toml` at its root (or 1 fol
 | `include_prereleases` | `false` | When `prefer_release` is `true`, also publish any GitHub Pre-release newer than the latest stable release as experimental. |
 | `fallback_to_default_branch` | `true` | Build from the repo's default branch (`main`/`master`) if no releases exist yet. |
 | `prefer_release_asset` | `true` | Use a release's attached `.zip` asset if present (set `false` for multi-tool repos). |
+| `release_asset` | first `.zip` | Name or pattern of the release `.zip` to use when a release has several (e.g. `"ridge_qgis-*.zip"`). The build stops unless exactly one matches. |
 | `plugin_dir` | auto | Subdirectory containing `metadata.txt` / `blender_manifest.toml` (auto-detected at root or 1 level deep). |
 | `package_name` | auto | *(QGIS)* Folder name inside the `.zip` (must match the Python package name, no hyphens). |
 | `experimental` | from release / `metadata.txt` | *(QGIS)* Override `<experimental>` flag in `plugins.xml`. |

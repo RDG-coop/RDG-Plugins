@@ -34,14 +34,25 @@
       "experimental": false
     },
     {
-      "enabled": false,
-      "repo": "fenjoh/ridge",
+      "enabled": true,
+      "repo": "RDG-coop/ridge",
       "package_name": "ridge_qgis",
-      "plugin_dir": "qgis/ridge_qgis",
+      "plugin_dir": "ridge_qgis",
       "prefer_release": true,
-      "prefer_release_asset": false,
+      "release_asset": "ridge_qgis-*.zip",
       "include_prereleases": true,
-      "fallback_to_default_branch": true,
+      "fallback_to_default_branch": false,
+      "experimental": false
+    },
+    {
+      "enabled": true,
+      "repo": "RDG-coop/ridge-points",
+      "package_name": "ridge_points",
+      "plugin_dir": "ridge_points",
+      "prefer_release": true,
+      "release_asset": "ridge_points-*.zip",
+      "include_prereleases": true,
+      "fallback_to_default_branch": false,
       "experimental": false
     }
   ],
@@ -53,6 +64,15 @@
       "prefer_release": true,
       "include_prereleases": true,
       "fallback_to_default_branch": true
+    },
+    {
+      "enabled": true,
+      "repo": "RDG-coop/ridge",
+      "plugin_dir": "",
+      "prefer_release": true,
+      "release_asset": "ridge_blender-*.zip",
+      "include_prereleases": true,
+      "fallback_to_default_branch": false
     }
   ]
 }

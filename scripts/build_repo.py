@@ -390,6 +390,16 @@ def fetch_entry_source(
         zip_assets = [
             a for a in release.get("assets", []) if a.get("name", "").lower().endswith(".zip")
         ]
+        # Releases with several zips (e.g. QGIS + Blender) name theirs with 'release_asset'. Never fall
+        # back to another zip or to the source: either could publish a wrong or incomplete package.
+        asset_pattern = (entry.get("release_asset") or "").strip()
+        if asset_pattern:
+            zip_assets = [a for a in zip_assets if fnmatch.fnmatch(a["name"], asset_pattern)]
+            if len(zip_assets) != 1:
+                raise RuntimeError(
+                    f"{repo} {ref}: release_asset {asset_pattern!r} matched "
+                    f"{len(zip_assets)} .zip assets; expected exactly 1"
+                )
         if zip_assets:
             asset = zip_assets[0]
             raw_zip = fetch_bytes(asset["url"], accept="application/octet-stream")

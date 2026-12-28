@@ -16,8 +16,8 @@
     {
       "enabled": true,
       "repo": "RDG-coop/theme-organizer",
-      "package_name": "theme-organizer",
-      "plugin_dir": "theme-organizer",
+      "package_name": "theme_organizer",
+      "plugin_dir": "theme_organizer",
       "prefer_release": true,
       "include_prereleases": true,
       "fallback_to_default_branch": true,

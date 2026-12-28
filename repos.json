@@ -1,6 +1,6 @@
 {
   "title": "RDG Plugins",
-  "description": "Custom QGIS (and future Blender/software) plugins for colleagues and students.",
+  "description": "Custom QGIS and Blender plugins for colleagues and students.",
   "default_tags": ["rdg"],
   "qgis": [
     {
@@ -8,6 +8,16 @@
       "repo": "baswein/Advanced_Vertex_Editor",
       "package_name": "advanced_vertex_editor",
       "plugin_dir": "advanced_vertex_editor",
+      "prefer_release": true,
+      "include_prereleases": true,
+      "fallback_to_default_branch": true,
+      "experimental": false
+    },
+    {
+      "enabled": true,
+      "repo": "RDG-coop/theme-organizer",
+      "package_name": "theme-organizer",
+      "plugin_dir": "theme-organizer",
       "prefer_release": true,
       "include_prereleases": true,
       "fallback_to_default_branch": true,

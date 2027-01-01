@@ -6,8 +6,8 @@
     {
       "enabled": true,
       "repo": "baswein/Advanced_Vertex_Editor",
-      "package_name": "advanced_vertex_editor",
-      "plugin_dir": "advanced_vertex_editor",
+      "package_name": "vertex_o_rama",
+      "plugin_dir": "vertex_o_rama",
       "prefer_release": true,
       "include_prereleases": true,
       "fallback_to_default_branch": true,
@@ -16,8 +16,8 @@
     {
       "enabled": true,
       "repo": "RDG-coop/theme-organizer",
-      "package_name": "theme_organizer",
-      "plugin_dir": "theme_organizer",
+      "package_name": "theme_o_rama",
+      "plugin_dir": "theme_o_rama",
       "prefer_release": true,
       "include_prereleases": true,
       "fallback_to_default_branch": true,
@@ -26,8 +26,8 @@
     {
       "enabled": true,
       "repo": "baswein/Variable-Editor",
-      "package_name": "variable_editor",
-      "plugin_dir": "variable_editor",
+      "package_name": "variable_o_rama",
+      "plugin_dir": "variable_o_rama",
       "prefer_release": true,
       "include_prereleases": true,
       "fallback_to_default_branch": true,
@@ -36,8 +36,8 @@
     {
       "enabled": true,
       "repo": "baswein/Rule-Based-Style-Editor",
-      "package_name": "rule_based_style_editor",
-      "plugin_dir": "rule_based_style_editor",
+      "package_name": "rule_based_style_o_rama",
+      "plugin_dir": "rule_based_style_o_rama",
       "prefer_release": true,
       "include_prereleases": true,
       "fallback_to_default_branch": true,
